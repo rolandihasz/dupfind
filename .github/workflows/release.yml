@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
 
 env:
-  # Qt used for the Windows build. If Qt ever removes this build from the
-  # download mirror, bump it here (see https://aqtinstall.readthedocs.io).
-  QT_VERSION: "6.7.3"
+  # Qt used for the Windows build. Keep in sync with what is still hosted on
+  # https://download.qt.io/official_releases/qt/ — old EOL versions get removed.
+  QT_VERSION: "6.12.1"
 
 jobs:
   # ------------------------------------------------------------- Windows --
@@ -27,9 +27,23 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }} (aqtinstall)
         shell: pwsh
         run: |
+          python --version
           python -m pip install --upgrade pip
           python -m pip install aqtinstall
-          python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2019_64 -m qtbase --outputdir C:\Qt
+          python -m aqt --version
+          # Try the MSVC 2022 prebuilt first (matches the runner toolchain),
+          # fall back to the MSVC 2019 one if the mirror no longer ships it.
+          $installed = $false
+          foreach ($arch in @('win64_msvc2022_64', 'win64_msvc2019_64')) {
+            python -m aqt install-qt windows desktop $env:QT_VERSION $arch -m qtbase --outputdir C:\Qt
+            if ($LASTEXITCODE -eq 0) { $installed = $true; break }
+          }
+          if (-not $installed) { throw "aqtinstall failed for all arch variants" }
+          # Record where qmake ended up so later steps don't guess paths.
+          $qmake = Get-ChildItem -Path C:\Qt -Recurse -Filter qmake.exe -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $qmake) { throw "qmake.exe not found under C:\Qt after install" }
+          "QT_BIN=$($qmake.DirectoryName)" >> $env:GITHUB_ENV
 
       - name: Set up MSVC x64 developer environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -39,7 +53,7 @@ jobs:
       - name: Build (qmake + nmake)
         shell: pwsh
         run: |
-          $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2019_64\bin;$env:PATH"
+          $env:PATH = "$env:QT_BIN;$env:PATH"
           qmake dupfind.pro "CONFIG+=release"
           if ($LASTEXITCODE -ne 0) { throw "qmake failed ($LASTEXITCODE)" }
           nmake
@@ -48,7 +62,7 @@ jobs:
       - name: Stage, deploy Qt runtime, zip
         shell: pwsh
         run: |
-          $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2019_64\bin;$env:PATH"
+          $env:PATH = "$env:QT_BIN;$env:PATH"
           $exe = Get-ChildItem -Recurse -Filter dupfind.exe -File |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $exe) { throw "dupfind.exe not found after build" }
@@ -80,7 +94,19 @@ jobs:
 
       - name: Build
         run: |
-          QMAKE="$(command -v qmake6 || command -v qmake-qt6 || command -v qmake)"
+          # Find qmake wherever this distro put it (names and paths vary).
+          QMAKE=""
+          for c in qmake6 qmake-qt6 qmake \
+                   /usr/lib/qt6/bin/qmake /usr/lib64/qt6/bin/qmake \
+                   /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
+            if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then QMAKE="$c"; break; fi
+          done
+          if [ -z "$QMAKE" ]; then
+            echo "error: no qmake found. Searching the filesystem:"
+            find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 10
+            exit 1
+          fi
+          echo "Using QMAKE=$QMAKE"
           "$QMAKE" dupfind.pro "CONFIG+=release"
           make -j"$(nproc)"
 
@@ -122,7 +148,19 @@ jobs:
 
       - name: Build
         run: |
-          QMAKE="$(command -v qmake6 || command -v qmake-qt6 || command -v qmake)"
+          # Find qmake wherever this distro put it (names and paths vary).
+          QMAKE=""
+          for c in qmake6 qmake-qt6 qmake \
+                   /usr/lib/qt6/bin/qmake /usr/lib64/qt6/bin/qmake \
+                   /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
+            if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then QMAKE="$c"; break; fi
+          done
+          if [ -z "$QMAKE" ]; then
+            echo "error: no qmake found. Searching the filesystem:"
+            find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 10
+            exit 1
+          fi
+          echo "Using QMAKE=$QMAKE"
           "$QMAKE" dupfind.pro "CONFIG+=release"
           make -j"$(nproc)"
 
@@ -166,12 +204,13 @@ jobs:
         run: |
           mapfile -t assets < <(find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \))
           if [ "${#assets[@]}" -eq 0 ]; then echo "error: no artifacts found"; exit 1; fi
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-            --title "DupFind $GITHUB_REF_NAME" \
-            --notes-file - <<'EOF'
+          cat > release-notes.md <<'EOF'
           Free, open-source duplicate file & folder finder (BLAKE3 hashing + Qt 6).
 
           - **Windows x64** — portable zip; extract and run `dupfind.exe` (Qt runtime included).
           - **Linux x64, Debian-based** — tar.gz; needs the Qt 6 runtime (`qt6-base`).
           - **Linux x64, Red Hat family** — tar.gz; needs the Qt 6 runtime (`qt6-qtbase`).
           EOF
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+            --title "DupFind $GITHUB_REF_NAME" \
+            --notes-file release-notes.md
