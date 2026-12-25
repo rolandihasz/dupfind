@@ -16,6 +16,11 @@ env:
   # https://download.qt.io/official_releases/qt/ — old EOL versions get removed.
   QT_VERSION: "6.12.1"
 
+# Build jobs need contents:write so they can push full build logs to the
+# ci-diagnostics branch when a step fails (readable without any auth).
+permissions:
+  contents: write
+
 jobs:
   # ------------------------------------------------------------- Windows --
   build-windows:
@@ -27,18 +32,38 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }} (aqtinstall)
         shell: pwsh
         run: |
+          function Push-CiLogs {
+            $d = Join-Path $env:RUNNER_TEMP 'ci-diagnostics'
+            New-Item -ItemType Directory -Force -Path $d | Out-Null
+            Copy-Item *.log $d -ErrorAction SilentlyContinue
+            git -C $d init -q -b ci-diagnostics 2>$null
+            git -C $d add -A
+            git -C $d -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $env:GITHUB_RUN_NUMBER ($env:GITHUB_SHA)" 2>$null
+            git -C $d push -q --force "https://x-access-token:$($env:GITHUB_TOKEN)@github.com/$($env:GITHUB_REPOSITORY)" ci-diagnostics 2>$null
+          }
           python --version
           python -m pip install --upgrade pip
-          python -m pip install aqtinstall
+          # Qt >= 6.11 changed the online-repo folder layout (and renamed the
+          # Windows arch folders); released aqtinstall 3.3.0 still expects the
+          # old layout and fails with "Failed to locate XML data". PR #1000
+          # fixes it but is not in any release yet, so install from that ref.
+          python -m pip install --force-reinstall --no-cache-dir "git+https://github.com/miurahr/aqtinstall.git@refs/pull/1000/head"
           python -m aqt --version
-          # Try the MSVC 2022 prebuilt first (matches the runner toolchain),
-          # fall back to the MSVC 2019 one if the mirror no longer ships it.
+          # No -m flag: the base Qt module is installed by default. Try the
+          # classic arch spelling, then the renamed one used since Qt 6.12.
           $installed = $false
-          foreach ($arch in @('win64_msvc2022_64', 'win64_msvc2019_64')) {
-            python -m aqt install-qt windows desktop $env:QT_VERSION $arch -m qtbase --outputdir C:\Qt
+          foreach ($arch in @('win64_msvc2022_64', 'msvc2022_64')) {
+            python -m aqt install-qt windows desktop $env:QT_VERSION $arch --outputdir C:\Qt 2>&1 |
+              Tee-Object -FilePath "aqt-$arch.log"
             if ($LASTEXITCODE -eq 0) { $installed = $true; break }
           }
-          if (-not $installed) { throw "aqtinstall failed for all arch variants" }
+          if (-not $installed) {
+            foreach ($f in Get-ChildItem -Filter 'aqt-*.log') {
+              Write-Output "::error title=aqtinstall failed [$($f.Name)], last 40 lines::$((Get-Content $f.FullName -Tail 40) -join '|')"
+            }
+            Push-CiLogs
+            throw "aqtinstall failed for all arch variants"
+          }
           # Record where qmake ended up so later steps don't guess paths.
           $qmake = Get-ChildItem -Path C:\Qt -Recurse -Filter qmake.exe -ErrorAction SilentlyContinue |
             Select-Object -First 1
@@ -54,10 +79,29 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_BIN;$env:PATH"
-          qmake dupfind.pro "CONFIG+=release"
-          if ($LASTEXITCODE -ne 0) { throw "qmake failed ($LASTEXITCODE)" }
-          nmake
-          if ($LASTEXITCODE -ne 0) { throw "nmake failed ($LASTEXITCODE)" }
+          function Push-CiLogs {
+            $d = Join-Path $env:RUNNER_TEMP 'ci-diagnostics'
+            New-Item -ItemType Directory -Force -Path $d | Out-Null
+            Copy-Item *.log $d -ErrorAction SilentlyContinue
+            git -C $d init -q -b ci-diagnostics 2>$null
+            git -C $d add -A
+            git -C $d -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $env:GITHUB_RUN_NUMBER ($env:GITHUB_SHA)" 2>$null
+            git -C $d push -q --force "https://x-access-token:$($env:GITHUB_TOKEN)@github.com/$($env:GITHUB_REPOSITORY)" ci-diagnostics 2>$null
+          }
+          qmake dupfind.pro "CONFIG+=release" 2>&1 | Tee-Object -FilePath qmake.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error title=qmake failed (exit $LASTEXITCODE), last 40 lines::$((Get-Content qmake.log -Tail 40) -join '|')"
+            Push-CiLogs
+            throw "qmake failed ($LASTEXITCODE)"
+          }
+          nmake 2>&1 | Tee-Object -FilePath nmake.log
+          if ($LASTEXITCODE -ne 0) {
+            $err = Get-Content nmake.log | Select-String -Pattern 'error|fatal|undefined' |
+              Select-Object -First 30 | ForEach-Object { $_.Line }
+            Write-Output "::error title=nmake failed (exit $LASTEXITCODE), error lines::$($err -join '|')"
+            Push-CiLogs
+            throw "nmake failed ($LASTEXITCODE)"
+          }
 
       - name: Stage, deploy Qt runtime, zip
         shell: pwsh
@@ -101,14 +145,39 @@ jobs:
                    /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
             if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then QMAKE="$c"; break; fi
           done
+          # On failure, surface logs as annotations and push the full logs to
+          # the ci-diagnostics branch (readable without auth via raw URL).
+          push_ci_logs() {
+            d="$RUNNER_TEMP/ci-diagnostics"; mkdir -p "$d"
+            cp *.log "$d"/ 2>/dev/null || true
+            git -C "$d" init -q -b ci-diagnostics 2>/dev/null
+            git -C "$d" add -A
+            git -C "$d" -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $GITHUB_RUN_NUMBER ($GITHUB_SHA)" 2>/dev/null
+            git -C "$d" push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}" ci-diagnostics >/dev/null 2>&1 || true
+          }
           if [ -z "$QMAKE" ]; then
-            echo "error: no qmake found. Searching the filesystem:"
-            find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 10
+            FOUND="$(find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 20)"
+            echo "::error title=no qmake found after installing Qt6 dev packages::filesystem search: ${FOUND:-none}"
+            push_ci_logs
             exit 1
           fi
           echo "Using QMAKE=$QMAKE"
-          "$QMAKE" dupfind.pro "CONFIG+=release"
-          make -j"$(nproc)"
+          set +e
+          "$QMAKE" dupfind.pro "CONFIG+=release" > qmake.log 2>&1
+          QRC=$?
+          if [ $QRC -ne 0 ]; then
+            echo "::error title=qmake failed (exit $QRC), last 40 lines::$(tail -n 40 qmake.log | tr '\n' '|')"
+            push_ci_logs
+            exit $QRC
+          fi
+          make -j"$(nproc)" > make.log 2>&1
+          MRC=$?
+          if [ $MRC -ne 0 ]; then
+            echo "::error title=make failed (exit $MRC), error lines::$(grep -inE 'error|fatal|undefined' make.log | head -n 30 | tr '\n' '|')"
+            push_ci_logs
+            exit $MRC
+          fi
+          set -e
 
       - name: Package tar.gz
         run: |
@@ -155,14 +224,39 @@ jobs:
                    /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
             if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then QMAKE="$c"; break; fi
           done
+          # On failure, surface logs as annotations and push the full logs to
+          # the ci-diagnostics branch (readable without auth via raw URL).
+          push_ci_logs() {
+            d="$RUNNER_TEMP/ci-diagnostics"; mkdir -p "$d"
+            cp *.log "$d"/ 2>/dev/null || true
+            git -C "$d" init -q -b ci-diagnostics 2>/dev/null
+            git -C "$d" add -A
+            git -C "$d" -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $GITHUB_RUN_NUMBER ($GITHUB_SHA)" 2>/dev/null
+            git -C "$d" push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}" ci-diagnostics >/dev/null 2>&1 || true
+          }
           if [ -z "$QMAKE" ]; then
-            echo "error: no qmake found. Searching the filesystem:"
-            find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 10
+            FOUND="$(find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 20)"
+            echo "::error title=no qmake found after installing Qt6 dev packages::filesystem search: ${FOUND:-none}"
+            push_ci_logs
             exit 1
           fi
           echo "Using QMAKE=$QMAKE"
-          "$QMAKE" dupfind.pro "CONFIG+=release"
-          make -j"$(nproc)"
+          set +e
+          "$QMAKE" dupfind.pro "CONFIG+=release" > qmake.log 2>&1
+          QRC=$?
+          if [ $QRC -ne 0 ]; then
+            echo "::error title=qmake failed (exit $QRC), last 40 lines::$(tail -n 40 qmake.log | tr '\n' '|')"
+            push_ci_logs
+            exit $QRC
+          fi
+          make -j"$(nproc)" > make.log 2>&1
+          MRC=$?
+          if [ $MRC -ne 0 ]; then
+            echo "::error title=make failed (exit $MRC), error lines::$(grep -inE 'error|fatal|undefined' make.log | head -n 30 | tr '\n' '|')"
+            push_ci_logs
+            exit $MRC
+          fi
+          set -e
 
       - name: Package tar.gz
         run: |
