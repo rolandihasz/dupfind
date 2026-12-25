@@ -67,6 +67,11 @@ OptionsDialog::OptionsDialog(QWidget *parent)
     auto *addVolBtn    = new QPushButton(tr("Add drive…"));
     auto *removeBtn    = new QPushButton(tr("Remove selected"));
 
+    // Wire the root-management buttons; without these connects the slots never run.
+    connect(addFolderBtn, &QPushButton::clicked, this, &OptionsDialog::addFolder);
+    connect(addVolBtn,    &QPushButton::clicked, this, &OptionsDialog::addVolume);
+    connect(removeBtn,    &QPushButton::clicked, this, &OptionsDialog::removeSelectedRoots);
+
     m_volumeCombo = new QComboBox;
     refreshVolumes();
 
