@@ -251,16 +251,24 @@ jobs:
           path: dist
 
       - name: Create the release
+        env:
+          # Expressions are evaluated server-side, so they survive even when the
+          # runner strips GITHUB_* shell variables (observed on this repo).
+          ACTIONS_DEFAULT_TOKEN: ${{ github.token }}
+          REPO_RELEASE_PAT: ${{ secrets.GH_RELEASE_PAT }}
+          REF_NAME_EXPR: ${{ github.ref_name }}
         run: |
-          # Diagnostics first. A missing/empty GITHUB_TOKEN makes gh exit with
-          # code 4 and print nothing useful, and job logs need a sign-in to
-          # read — so surface everything through ::error annotations instead,
-          # which are visible on the public run page.
-          if [ -z "${GITHUB_TOKEN:-}" ]; then
-            echo "::error title=GITHUB_TOKEN not set::The runner received no GITHUB_TOKEN, so the release cannot be created. Check Settings > Actions > General > Workflow permissions, then re-run this job."
+          # Pick whichever usable credential exists; never print values.
+          TOK="${REPO_RELEASE_PAT:-}" ; SRC="GH_RELEASE_PAT secret"
+          if [ -z "$TOK" ]; then TOK="$ACTIONS_DEFAULT_TOKEN"; SRC="github.token expression"; fi
+          if [ -z "$TOK" ]; then
+            echo "::error title=no usable token::Neither the GH_RELEASE_PAT repository secret nor a runner-provided default token reached this job. Add Settings > Secrets and variables > Actions > 'GH_RELEASE_PAT' (classic PAT with repo scope), or fix workflow permissions, then re-run."
             exit 1
           fi
-          echo "GITHUB_TOKEN present (${#GITHUB_TOKEN} chars); $(gh --version | head -n1)"
+          export GH_TOKEN="$TOK"
+          echo "Token source: $SRC (${#TOK} chars); $(gh --version | head -n1)"
+
+          REL_TAG="${REF_NAME_EXPR:-$GITHUB_REF_NAME}"
 
           mapfile -t assets < <(find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \))
           if [ "${#assets[@]}" -eq 0 ]; then
@@ -275,8 +283,8 @@ jobs:
             > release-notes.md
 
           rc=0
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-            --title "DupFind $GITHUB_REF_NAME" \
+          gh release create "$REL_TAG" "${assets[@]}" \
+            --title "DupFind $REL_TAG" \
             --notes-file release-notes.md 2> gh.err || rc=$?
           if [ "$rc" -ne 0 ]; then
             echo "::error title=gh release create failed (exit $rc)::$(tail -c 1500 gh.err | tr '\n' '|')"
