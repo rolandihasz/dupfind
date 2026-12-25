@@ -309,7 +309,7 @@ void MainWindow::setupUi()
     m_fileView  = new QTableView;
     m_fileView->setModel(m_fileModel);
     m_fileView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_fileView->setSortingEnabled(false);
+    m_fileView->setSortingEnabled(true); // click headers to sort by size/date/etc.
     m_fileView->horizontalHeader()->setStretchLastSection(true);
     m_fileView->verticalHeader()->setVisible(false);
     m_fileView->setAlternatingRowColors(true);
@@ -346,7 +346,7 @@ void MainWindow::setupUi()
     m_folderView  = new QTableView;
     m_folderView->setModel(m_folderModel);
     m_folderView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_folderView->setSortingEnabled(false);
+    m_folderView->setSortingEnabled(true); // click headers to sort by size/count/etc.
     m_folderView->horizontalHeader()->setStretchLastSection(true);
     m_folderView->verticalHeader()->setVisible(false);
     m_folderView->setAlternatingRowColors(true);
