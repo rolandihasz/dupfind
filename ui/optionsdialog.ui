@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE UI><UI version="4.0">
+
+    <!-- DupFind — Scan options dialog (OptionsDialog)
+         Open this file directly in Qt Designer to edit the layout visually.
+         Widget names mirror src/optionsdialog.cpp so existing setOptions()/options()
+         logic can be adapted easily once you adopt setupUi(). -->
+
+    <class>OptionsDialog</class>
+    <widget class="QDialog" name="OptionsDialog">
+        <property name="windowTitle"><string>Scan options</string></property>
+        <property name="geometry"><rect><x>0</x><y>0</y><width>720</width><height>560</height></rect></property>
+
+        <!-- Outer vertical layout: grid of groups + OK/Cancel bar -->
+        <layout class="QVBoxLayout" name="outerLayout">
+
+            <item>
+                <widget class="QWidget" name="centralWidget">
+                    <layout class="QGridLayout" name="gridLayout">
+
+                        <!-- ================= Scan roots ================= -->
+                        <item row="0" column="0">
+                            <widget class="QGroupBox" name="rootsGroup">
+                                <property name="title"><string>Scan roots</string></property>
+                                <layout class="QGridLayout" name="rootsLayout">
+
+                                    <!-- Path / Type table -->
+                                    <item row="0" column="0" colspan="3">
+                                        <widget class="QTableWidget" name="rootTable">
+                                            <property name="minimumHeight"><number>180</number></property>
+                                            <property name="selectionBehavior">SelectRows</property>
+                                            <column><attribute name="label">Path</attribute></column>
+                                            <column><attribute name="label">Type</attribute></column>
+                                        </widget>
+                                    </item>
+
+                                    <!-- Root-management buttons -->
+                                    <item row="1" column="0">
+                                        <widget class="QPushButton" name="addFolderButton">
+                                            <property name="text"><string>Add folder…</string></property>
+                                        </widget>
+                                    </item>
+                                    <item row="1" column="1">
+                                        <widget class="QPushButton" name="addVolumeButton">
+                                            <property name="text"><string>Add drive…</string></property>
+                                        </widget>
+                                    </item>
+                                    <item row="1" column="2">
+                                        <widget class="QPushButton" name="removeSelectedButton">
+                                            <property name="text"><string>Remove selected</string></property>
+                                        </widget>
+                                    </item>
+
+                                    <!-- Drive picker -->
+                                    <item row="2" column="0">
+                                        <widget class="QLabel" name="volumeLabel">
+                                            <property name="text"><string>Detected drives / mounts:</string></property>
+                                        </widget>
+                                    </item>
+                                    <item row="2" column="1" colspan="2">
+                                        <!-- Populated at runtime by refreshVolumes() -->
+                                        <widget class="QComboBox" name="volumeCombo"/>
+                                    </item>
+
+                                </layout>
+                            </widget>
+                        </item>
+
+                        <!-- ================= Scan mode ================= -->
+                        <item row="1" column="0">
+                            <widget class="QGroupBox" name="modeGroup">
+                                <property name="title"><string>Scan mode</string></property>
+                                <layout class="QGridLayout" name="modeLayout">
+
+                                    <item row="0" column="0">
+                                        <widget class="QRadioButton" name="modeFastRadio">
+                                            <property name="text"><string>Fast</string></property>
+                                            <property name="checked"><bool>true</bool></property>
+                                            <property name="toolTip">
+                                                <string>Group by size, fingerprint a small prefix of each candidate, then verify only the hits with a full BLAKE3 hash. Very fast on terabytes.</string>
+                                            </property>
+                                        </widget>
+                                    </item>
+
+                                    <item row="0" column="1">
+                                        <widget class="QRadioButton" name="modeThoroughRadio">
+                                            <property name="text"><string>Thorough</string></property>
+                                            <property name="toolTip">
+                                                <string>Full-hash every file that passes the size and minimum-size filters. Slower, but exact even when files share a prefix.</string>
+                                            </property>
+                                        </widget>
+                                    </item>
+
+                                </layout>
+                            </widget>
+                        </item>
+
+                        <!-- ================= Size thresholds ============= -->
+                        <item row="2" column="0">
+                            <widget class="QGroupBox" name="sizeGroup">
+                                <property name="title"><string>Size thresholds</string></property>
+                                <layout class="QGridLayout" name="sizeLayout">
+
+                                    <item row="0" column="0">
+                                        <widget class="QLabel" name="minFileLabel">
+                                            <property name="text"><string>Minimum file size</string></property>
+                                        </widget>
+                                    </item>
+                                    <item row="0" column="1">
+                                        <!-- Range 0 … 1e9, default 0 -->
+                                        <widget class="QSpinBox" name="minFileSizeSpin"/>
+                                    </item>
+                                    <item row="0" column="2">
+                                        <!-- Bytes / KiB / MiB / GiB added at runtime -->
+                                        <widget class="QComboBox" name="minFileSizeUnitCombo"/>
+                                    </item>
+
+                                    <item row="1" column="0" colspan="2">
+                                        <widget class="QLabel" name="minFolderLabel">
+                                            <property name="text"><string>Minimum folder size (for folder grouping)</string></property>
+                                        </widget>
+                                    </item>
+                                    <item row="1" column="2">
+                                        <!-- Range 0 … 1e9, default 1 -->
+                                        <widget class="QSpinBox" name="minFolderSpin"/>
+                                    </item>
+                                    <item row="1" column="3">
+                                        <!-- Default selection: MiB (index 2) -->
+                                        <widget class="QComboBox" name="minFolderUnitCombo"/>
+                                    </item>
+
+                                </layout>
+                            </widget>
+                        </item>
+
+                        <!-- ================= Fast-mode tuning ============ -->
+                        <item row="3" column="0">
+                            <widget class="QGroupBox" name="fastGroup">
+                                <property name="title"><string>Fast-mode tuning</string></property>
+                                <layout class="QGridLayout" name="fastLayout">
+
+                                    <item row="0" column="0">
+                                        <widget class="QLabel" name="prefixLabel">
+                                            <property name="text"><string>Fingerprint prefix</string></property>
+                                        </widget>
+                                    </item>
+                                    <!-- Range 1 … 65536, default 64 KiB -->
+                                    <item row="0" column="1">
+                                        <widget class="QSpinBox" name="prefixSpin"/>
+                                    </item>
+
+                                    <item row="1" column="0" colspan="2">
+                                        <widget class="QCheckBox" name="verifyHitsCheck">
+                                            <property name="text"><string>Verify Fast-mode hits with a full hash</string></property>
+                                            <property name="checked"><bool>true</bool></property>
+                                            <property name="toolTip">
+                                                <string>Recommended. Without it, two files of the same size sharing a prefix would be reported as duplicates even if they differ later.</string>
+                                            </property>
+                                        </widget>
+                                    </item>
+
+                                </layout>
+                            </widget>
+                        </item>
+
+                        <!-- ================= Behaviour =================== -->
+                        <item row="4" column="0">
+                            <widget class="QGroupBox" name="behaviourGroup">
+                                <property name="title"><string>Behaviour</string></property>
+                                <layout class="QGridLayout" name="behaviourLayout">
+
+                                    <item row="0" column="0" colspan="2">
+                                        <widget class="QCheckBox" name="followSymlinksCheck">
+                                            <property name="text"><string>Follow symbolic links (with cycle guard)</string></property>
+                                        </widget>
+                                    </item>
+
+                                    <item row="1" column="0" colspan="2">
+                                        <widget class="QCheckBox" name="scanFoldersCheck">
+                                            <property name="text"><string>Also group folders by total size</string></property>
+                                            <property name="checked"><bool>true</bool></property>
+                                        </widget>
+                                    </item>
+
+                                    <item row="2" column="0">
+                                        <widget class="QLabel" name="exclLabel">
+                                            <property name="text"><string>Exclude folder names (comma separated)</string></property>
+                                        </widget>
+                                    </item>
+                                    <!-- Prefilled with common exclusions -->
+                                    <item row="2" column="1" colspan="2">
+                                        <widget class="QLineEdit" name="exclEdit"/>
+                                    </item>
+
+                                    <item row="3" column="0">
+                                        <widget class="QLabel" name="threadsLabel">
+                                            <property name="text"><string>Worker threads (0 = auto)</string></property>
+                                        </widget>
+                                    </item>
+                                    <!-- Range 0 … 256, default 0 -->
+                                    <item row="3" column="1">
+                                        <widget class="QSpinBox" name="threadsSpin"/>
+                                    </item>
+
+                                </layout>
+                            </widget>
+                        </item>
+
+                    </layout>
+                </widget>
+            </item>
+
+            <!-- ================= OK / Cancel bar ============= -->
+            <item>
+                <layout class="QHBoxLayout" name="buttonBarLayout">
+                    <item><spacer item="Stretch"/></item>
+                    <item>
+                        <widget class="QPushButton" name="okButton">
+                            <property name="text"><string>OK</string></property>
+                            <!-- Default button: Enter accepts -->
+                            <property name="default"><bool>true</bool></property>
+                        </widget>
+                    </item>
+                    <item>
+                        <widget class="QPushButton" name="cancelButton">
+                            <property name="text"><string>Cancel</string></property>
+                        </widget>
+                    </item>
+                </layout>
+            </item>
+
+        </layout>
+    </widget>
+
+    <!-- Resources (none needed for this dialog) -->
+    <resources/>
+
+    <!-- Connections: wire these in Designer via "Edit Signals/Slots" or connect()
+         manually after setupUi(). Slot names match src/optionsdialog.h exactly. -->
+    <connections>
+        <connection>
+            <sender>addFolderButton</sender>
+            <signal>clicked()</signal>
+            <receiver>OptionsDialog</receiver>
+            <slot>addFolder()</slot>
+        </connection>
+        <connection>
+            <sender>addVolumeButton</sender>
+            <signal>clicked()</signal>
+            <receiver>OptionsDialog</receiver>
+            <slot>addVolume()</slot>
+        </connection>
+        <connection>
+            <sender>removeSelectedButton</sender>
+            <signal>clicked()</signal>
+            <receiver>OptionsDialog</receiver>
+            <slot>removeSelectedRoots()</slot>
+        </connection>
+
+        <!-- OK / Cancel -->
+        <connection>
+            <sender>okButton</sender>
+            <signal>clicked()</signal>
+            <receiver>OptionsDialog</receiver>
+            <slot>accept()</slot>
+        </connection>
+        <connection>
+            <sender>cancelButton</sender>
+            <signal>clicked()</signal>
+            <receiver>OptionsDialog</receiver>
+            <slot>reject()</slot>
+        </connection>
+
+    </connections>
+
+</ui>
