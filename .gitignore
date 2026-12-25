@@ -1,0 +1,27 @@
+# Qt Creator / qmake user & build artifacts
+*.pro.user
+*.pro.user.*
+.qmake.stash
+Makefile
+Makefile.*
+object_script.*
+ui_*.h
+moc_*.cpp
+qrc_*.cpp
+*.moc
+
+# Compiled objects & binaries
+*.o
+*.obj
+*.exe
+*.dll
+*.lib
+*.a
+*.pdb
+*.ilk
+*.stackdump
+*.dmp
+
+# Out-of-source build directories
+build/
+build-*/
