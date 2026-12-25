@@ -252,15 +252,33 @@ jobs:
 
       - name: Create the release
         run: |
-          mapfile -t assets < <(find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \))
-          if [ "${#assets[@]}" -eq 0 ]; then echo "error: no artifacts found"; exit 1; fi
-          cat > release-notes.md <<'EOF'
-          Free, open-source duplicate file & folder finder (BLAKE3 hashing + Qt 6).
+          # Diagnostics first. A missing/empty GITHUB_TOKEN makes gh exit with
+          # code 4 and print nothing useful, and job logs need a sign-in to
+          # read — so surface everything through ::error annotations instead,
+          # which are visible on the public run page.
+          if [ -z "${GITHUB_TOKEN:-}" ]; then
+            echo "::error title=GITHUB_TOKEN not set::The runner received no GITHUB_TOKEN, so the release cannot be created. Check Settings > Actions > General > Workflow permissions, then re-run this job."
+            exit 1
+          fi
+          echo "GITHUB_TOKEN present (${#GITHUB_TOKEN} chars); $(gh --version | head -n1)"
 
-          - **Windows x64** — portable zip; extract and run `dupfind.exe` (Qt runtime included).
-          - **Linux x64, Debian-based** — tar.gz; needs the Qt 6 runtime (`qt6-base`).
-          - **Linux x64, Red Hat family** — tar.gz; needs the Qt 6 runtime (`qt6-qtbase`).
-          EOF
+          mapfile -t assets < <(find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \))
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error title=no artifacts found::dist/ contains no .zip/.tar.gz after download-artifact"
+            exit 1
+          fi
+          printf '%s\n\n%s\n%s\n%s\n' \
+            "Free, open-source duplicate file & folder finder (BLAKE3 hashing + Qt 6)." \
+            "- **Windows x64** — portable zip; extract and run \`dupfind.exe\` (Qt runtime included)." \
+            "- **Linux x64, Debian-based** — tar.gz; needs the Qt 6 runtime (\`qt6-base\`)." \
+            "- **Linux x64, Red Hat family** — tar.gz; needs the Qt 6 runtime (\`qt6-qtbase\`)." \
+            > release-notes.md
+
+          rc=0
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
             --title "DupFind $GITHUB_REF_NAME" \
-            --notes-file release-notes.md
+            --notes-file release-notes.md 2> gh.err || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=gh release create failed (exit $rc)::$(tail -c 1500 gh.err | tr '\n' '|')"
+            exit "$rc"
+          fi
