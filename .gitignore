@@ -22,6 +22,7 @@ qrc_*.cpp
 *.stackdump
 *.dmp
 
-# Out-of-source build directories
+# Out-of-source build directories & release staging
 build/
 build-*/
+dist/

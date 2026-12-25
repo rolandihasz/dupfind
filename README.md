@@ -95,6 +95,15 @@ make -j"$(nproc)"           # Linux
 
 ---
 
+## Releases & CI
+
+Prebuilt **Windows x64**, **Debian-based Linux** and **Red Hat-family Linux** binaries are
+built automatically by GitHub Actions whenever a `v*` tag is pushed, and attached to a
+GitHub Release. See [RELEASE.md](RELEASE.md) for the full instructions — or build one
+yourself with `scripts/build-release.ps1` (Windows) / `scripts/build-release.sh` (Linux).
+
+---
+
 ## Using DupFind
 
 1. **Choose what to scan** — *Options…* → *Add folder…* / *Add drive…*. Add a drive root

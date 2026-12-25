@@ -1,0 +1,177 @@
+name: Release
+
+# Builds DupFind for Windows x64, Debian-based Linux and Red Hat-family Linux.
+# - Push a tag like v1.0.0  -> builds run and the archives are attached to a
+#   GitHub Release named after the tag.
+# - "Run workflow" (Actions tab) on any branch -> builds run, artifacts are
+#   downloadable from the run page (no release is created).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  # Qt used for the Windows build. If Qt ever removes this build from the
+  # download mirror, bump it here (see https://aqtinstall.readthedocs.io).
+  QT_VERSION: "6.7.3"
+
+jobs:
+  # ------------------------------------------------------------- Windows --
+  build-windows:
+    name: Windows x64 (MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt ${{ env.QT_VERSION }} (aqtinstall)
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install aqtinstall
+          python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2019_64 -m qtbase --outputdir C:\Qt
+
+      - name: Set up MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build (qmake + nmake)
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2019_64\bin;$env:PATH"
+          qmake dupfind.pro "CONFIG+=release"
+          if ($LASTEXITCODE -ne 0) { throw "qmake failed ($LASTEXITCODE)" }
+          nmake
+          if ($LASTEXITCODE -ne 0) { throw "nmake failed ($LASTEXITCODE)" }
+
+      - name: Stage, deploy Qt runtime, zip
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2019_64\bin;$env:PATH"
+          $exe = Get-ChildItem -Recurse -Filter dupfind.exe -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $exe) { throw "dupfind.exe not found after build" }
+          $ver = "${{ github.ref_name }}"
+          $stage = "dist\dupfind-$ver-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exe.FullName "$stage\dupfind.exe"
+          Copy-Item README.md $stage
+          windeployqt --release --no-translations --compiler-runtime "$stage\dupfind.exe"
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed ($LASTEXITCODE)" }
+          Compress-Archive -Path $stage -DestinationPath "dist\dupfind-$ver-windows-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.zip
+
+  # --------------------------------------------------- Debian-based Linux --
+  build-linux-debian:
+    name: Linux x64 (Debian-based)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain + Qt 6
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential qt6-base-dev
+
+      - name: Build
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake-qt6 || command -v qmake)"
+          "$QMAKE" dupfind.pro "CONFIG+=release"
+          make -j"$(nproc)"
+
+      - name: Package tar.gz
+        run: |
+          ver="${GITHUB_REF_NAME}"
+          exe=""
+          for cand in ./dupfind ./release/dupfind; do
+            if [ -x "$cand" ]; then exe="$cand"; break; fi
+          done
+          if [ -z "$exe" ]; then
+            exe="$(find . -maxdepth 3 -type f -name dupfind -perm -u+x | head -n1)"
+          fi
+          [ -n "$exe" ] || { echo "error: binary not found after build"; exit 1; }
+          stage="dist/dupfind-$ver-linux-debian-x64"
+          mkdir -p "$stage"
+          cp "$exe" "$stage/dupfind"
+          cp README.md "$stage/"
+          tar -czf "dist/dupfind-$ver-linux-debian-x64.tar.gz" -C dist "$(basename "$stage")"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-debian-x64
+          path: dist/*.tar.gz
+
+  # ------------------------------------------------ Red Hat-family Linux --
+  build-linux-redhat:
+    name: Linux x64 (Red Hat family / Fedora)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install git (needed by actions/checkout inside the container)
+        run: dnf install -y git
+
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain + Qt 6
+        run: dnf install -y gcc gcc-c++ make qt6-qtbase-devel
+
+      - name: Build
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake-qt6 || command -v qmake)"
+          "$QMAKE" dupfind.pro "CONFIG+=release"
+          make -j"$(nproc)"
+
+      - name: Package tar.gz
+        run: |
+          ver="${GITHUB_REF_NAME}"
+          exe=""
+          for cand in ./dupfind ./release/dupfind; do
+            if [ -x "$cand" ]; then exe="$cand"; break; fi
+          done
+          if [ -z "$exe" ]; then
+            exe="$(find . -maxdepth 3 -type f -name dupfind -perm -u+x | head -n1)"
+          fi
+          [ -n "$exe" ] || { echo "error: binary not found after build"; exit 1; }
+          stage="dist/dupfind-$ver-linux-redhat-x64"
+          mkdir -p "$stage"
+          cp "$exe" "$stage/dupfind"
+          cp README.md "$stage/"
+          tar -czf "dist/dupfind-$ver-linux-redhat-x64.tar.gz" -C dist "$(basename "$stage")"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-redhat-x64
+          path: dist/*.tar.gz
+
+  # ------------------------------------------------------------- Release --
+  create-release:
+    name: Create GitHub Release
+    needs: [build-windows, build-linux-debian, build-linux-redhat]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Create the release
+        run: |
+          mapfile -t assets < <(find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \))
+          if [ "${#assets[@]}" -eq 0 ]; then echo "error: no artifacts found"; exit 1; fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+            --title "DupFind $GITHUB_REF_NAME" \
+            --notes-file - <<'EOF'
+          Free, open-source duplicate file & folder finder (BLAKE3 hashing + Qt 6).
+
+          - **Windows x64** — portable zip; extract and run `dupfind.exe` (Qt runtime included).
+          - **Linux x64, Debian-based** — tar.gz; needs the Qt 6 runtime (`qt6-base`).
+          - **Linux x64, Red Hat family** — tar.gz; needs the Qt 6 runtime (`qt6-qtbase`).
+          EOF
