@@ -1,5 +1,6 @@
 #pragma once
 
+#include "theme.h"
 #include "types.h"
 
 #include <QMainWindow>
@@ -46,11 +47,15 @@ private slots:
     void deleteChecked();
     void onDeletionFinished(bool ok, QString summary);
 
+    void toggleTheme();   // dark <-> light, applied live
+    void exportResults(); // write a CSV / HTML / TXT report of the last scan
+
 private:
     void setupUi();
     void setScanningUi(bool scanning);
     void updateDeleteButton();
     void applyDefaultOptions();
+    void applyTheme(); // push palette + stylesheet for the current theme
 
     // Scan plumbing (worker lives on its own thread).
     QThread    *m_scanThread = nullptr;
@@ -58,6 +63,11 @@ private:
     bool        m_scanning   = false;
 
     ScanOptions m_options; // last-used configuration
+
+    // Theme + last scan result (kept so reports can be exported later).
+    Theme       m_theme     = Theme::Dark;
+    bool        m_hasResult = false;
+    ScanResult  m_lastResult;
 
     // Controls.
     QPushButton  *m_startBtn  = nullptr;
@@ -70,6 +80,10 @@ private:
     QLabel       *m_walkLabel = nullptr;
     QLabel       *m_hashLabel = nullptr;
     QLabel       *m_statsLabel = nullptr;
+    QPushButton  *m_themeBtn      = nullptr;
+    QPushButton  *m_exportBtn     = nullptr;
+    QComboBox    *m_strategyCombo = nullptr;
+    QLabel       *m_reclaimLabel  = nullptr;
 
     // Views.
     QTabWidget     *m_tabs        = nullptr;

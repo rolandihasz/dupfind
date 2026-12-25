@@ -4,13 +4,21 @@
 #include "resultmodel.h"
 #include "deleter.h"
 #include "optionsdialog.h"
+#include "theme.h"
+#include "exporter.h"
 
+#include <QColor>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileDialog>
 #include <QGridLayout>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPalette>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRunnable>
@@ -18,6 +26,7 @@
 #include <QTabWidget>
 #include <QThread>
 #include <QThreadPool>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -41,6 +50,69 @@ QString formatSize(std::uint64_t bytes)
         ++u;
     }
     return QString::number(v, 'f', u == 0 ? 0 : 1) + QLatin1Char(' ') + QLatin1String(units[u]);
+}
+
+// Base colours for the whole window.  Palette-driven so the stylesheet only
+// has to deal with borders, radii, accents and interaction states — mixing
+// QSS backgrounds with palette roles on the same widget is what causes the
+// ugly half-styled look, so we keep the two concerns separate.
+void applyWindowPalette(QWidget *w, Theme theme)
+{
+    QPalette p = w->palette();
+    if (theme == Theme::Dark) {
+        const QColor bg(0x0E, 0x11, 0x16), surface(0x16, 0x1B, 0x22);
+        const QColor text(0xE6, 0xED, 0xF3), muted(0x56, 0x60, 0x73);
+        const QColor highlight(0x1A, 0x30, 0x50);
+        p.setColor(QPalette::Window, bg);
+        p.setColor(QPalette::WindowText, text);
+        p.setColor(QPalette::Base, bg);
+        p.setColor(QPalette::AlternateBase, surface);
+        p.setColor(QPalette::Text, text);
+        p.setColor(QPalette::Button, surface);
+        p.setColor(QPalette::ButtonText, text);
+        p.setColor(QPalette::Highlight, highlight);
+        p.setColor(QPalette::HighlightedText, text);
+        p.setColor(QPalette::Disabled, QPalette::Text, muted);
+        p.setColor(QPalette::Disabled, QPalette::WindowText, muted);
+        p.setColor(QPalette::Disabled, QPalette::ButtonText, muted);
+    } else {
+        const QColor bg(0xF4, 0xF6, 0xF8), surface(0xFF, 0xFF, 0xFF);
+        const QColor text(0x1A, 0x27, 0x33), muted(0x8C, 0x97, 0xAD);
+        const QColor highlight(0xDC, 0xEA, 0xFE), hlText(0x0A, 0x25, 0x40);
+        p.setColor(QPalette::Window, bg);
+        p.setColor(QPalette::WindowText, text);
+        p.setColor(QPalette::Base, surface);
+        p.setColor(QPalette::AlternateBase, QColor(0xF0, 0xF4, 0xF8));
+        p.setColor(QPalette::Text, text);
+        p.setColor(QPalette::Button, surface);
+        p.setColor(QPalette::ButtonText, text);
+        p.setColor(QPalette::Highlight, highlight);
+        p.setColor(QPalette::HighlightedText, hlText);
+        p.setColor(QPalette::Disabled, QPalette::Text, muted);
+        p.setColor(QPalette::Disabled, QPalette::WindowText, muted);
+        p.setColor(QPalette::Disabled, QPalette::ButtonText, muted);
+    }
+    w->setPalette(p);
+}
+
+// Table colours: Base/AlternateBase drive the rows, Highlight the selection.
+void applyViewPalette(QTableView *view, Theme theme)
+{
+    QPalette p = view->palette();
+    if (theme == Theme::Dark) {
+        p.setColor(QPalette::Base,            QColor(0x0E, 0x11, 0x16));
+        p.setColor(QPalette::AlternateBase,  QColor(0x13, 0x1A, 0x22));
+        p.setColor(QPalette::Text,            QColor(0xE6, 0xED, 0xF3));
+        p.setColor(QPalette::Highlight,       QColor(0x1A, 0x30, 0x50));
+        p.setColor(QPalette::HighlightedText, QColor(0xE6, 0xED, 0xF3));
+    } else {
+        p.setColor(QPalette::Base,            QColor(0xFF, 0xFF, 0xFF));
+        p.setColor(QPalette::AlternateBase,  QColor(0xF0, 0xF4, 0xF8));
+        p.setColor(QPalette::Text,            QColor(0x1A, 0x27, 0x33));
+        p.setColor(QPalette::Highlight,       QColor(0xDC, 0xEA, 0xFE));
+        p.setColor(QPalette::HighlightedText, QColor(0x0A, 0x25, 0x40));
+    }
+    view->setPalette(p);
 }
 
 } // namespace
@@ -94,6 +166,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     applyDefaultOptions();
     setupUi();
+    applyTheme(); // dark by default; the header button flips it live
 
     // Scan worker lives on its own thread; the GUI only talks to it through
     // queued signals/slots and an atomic cancel flag.
@@ -138,30 +211,75 @@ void MainWindow::applyDefaultOptions()
 
 void MainWindow::setupUi()
 {
-    // --- top control bar ----------------------------------------------------
-    auto *bar = new QWidget;
-    auto *barLayout = new QHBoxLayout(bar);
+    // --- header: brand, live reclaim badge, theme switch ---------------------
+    auto *headerBar = new QWidget;
+    headerBar->setObjectName(QStringLiteral("headerBar"));
+    auto *headerLayout = new QHBoxLayout(headerBar);
+    headerLayout->setContentsMargins(4, 2, 4, 0);
 
-    m_startBtn   = new QPushButton(tr("Start scan"));
+    auto *brandCol = new QVBoxLayout;
+    auto *appTitle = new QLabel(tr("DupFind"));
+    appTitle->setObjectName(QStringLiteral("appTitle"));
+    auto *appSubtitle = new QLabel(tr("Fast, free & open duplicate finder — powered by BLAKE3"));
+    appSubtitle->setObjectName(QStringLiteral("appSubtitle"));
+    brandCol->addWidget(appTitle);
+    brandCol->addWidget(appSubtitle);
+    brandCol->setSpacing(0);
+    headerLayout->addLayout(brandCol);
+    headerLayout->addStretch();
+
+    m_reclaimLabel = new QLabel;
+    m_reclaimLabel->setObjectName(QStringLiteral("reclaimBadge"));
+    m_reclaimLabel->setVisible(false); // appears once a scan finds duplicates
+
+    m_themeBtn = new QPushButton(tr("🌙 Dark"));
+    m_themeBtn->setObjectName(QStringLiteral("themeBtn"));
+    m_themeBtn->setToolTip(tr("Switch between dark and light theme"));
+
+    headerLayout->addWidget(m_reclaimLabel);
+    headerLayout->addWidget(m_themeBtn);
+
+    // --- toolbar -------------------------------------------------------------
+    auto *bar = new QWidget;
+    bar->setObjectName(QStringLiteral("toolbarBar"));
+    auto *barLayout = new QHBoxLayout(bar);
+    barLayout->setContentsMargins(10, 8, 10, 8);
+
+    m_startBtn   = new QPushButton(tr("Scan"));
+    m_startBtn->setObjectName(QStringLiteral("primaryBtn"));
     m_cancelBtn  = new QPushButton(tr("Cancel"));
     m_optionsBtn = new QPushButton(tr("Options…"));
+
+    // Which copy of each group counts as the keeper (never auto-checked).
+    m_strategyCombo = new QComboBox;
+    m_strategyCombo->addItem(tr("Oldest"),        int(KeepStrategy::Oldest));
+    m_strategyCombo->addItem(tr("Newest"),        int(KeepStrategy::Newest));
+    m_strategyCombo->addItem(tr("Shortest path"), int(KeepStrategy::ShortestPath));
+
+    m_exportBtn = new QPushButton(tr("Export report…"));
 
     m_deleteMode = new QComboBox;
     m_deleteMode->addItem(tr("Move to Recycle Bin / Trash"), int(DeleteMode::Trash));
     m_deleteMode->addItem(tr("Delete permanently"),          int(DeleteMode::Permanent));
 
     m_deleteBtn = new QPushButton(tr("Delete checked"));
+    m_deleteBtn->setObjectName(QStringLiteral("dangerBtn"));
 
     barLayout->addWidget(m_startBtn);
     barLayout->addWidget(m_cancelBtn);
     barLayout->addWidget(m_optionsBtn);
     barLayout->addStretch();
+    barLayout->addWidget(new QLabel(tr("Keep:")));
+    barLayout->addWidget(m_strategyCombo);
+    barLayout->addWidget(m_exportBtn);
+    barLayout->addSpacing(14);
     barLayout->addWidget(new QLabel(tr("Delete mode:")));
     barLayout->addWidget(m_deleteMode);
     barLayout->addWidget(m_deleteBtn);
 
     // --- progress area ------------------------------------------------------
     auto *prog = new QWidget;
+    prog->setObjectName(QStringLiteral("progressStrip"));
     auto *progLayout = new QGridLayout(prog);
 
     m_walkLabel = new QLabel;
@@ -212,9 +330,8 @@ void MainWindow::setupUi()
     fileBtnLayout->addStretch();
 
     auto *fileInfo = new QLabel(tr(
-        "Redundant copies are pre-checked for deletion; the oldest copy of each "
-        "group is marked \"keep\" and left unchecked. Untick anything you want to "
-        "keep, or tick extra rows to remove more."));
+        "Redundant copies are pre-checked for deletion; the keeper (see \"Keep\" "
+        "above) is not. Double-click a row to open its folder."));
     fileInfo->setWordWrap(true);
 
     auto *fileTab = new QWidget;
@@ -261,12 +378,17 @@ void MainWindow::setupUi()
 
     // --- stats bar ----------------------------------------------------------
     m_statsLabel = new QLabel;
+    m_statsLabel->setObjectName(QStringLiteral("summaryCard"));
     m_statsLabel->setText(tr("Choose scan roots in Options, then press Start scan."));
     m_statsLabel->setWordWrap(true);
 
     // --- assemble -----------------------------------------------------------
     auto *central = new QWidget;
     auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(16, 12, 16, 14);
+    centralLayout->setSpacing(10);
+
+    centralLayout->addWidget(headerBar);
     centralLayout->addWidget(bar);
     centralLayout->addWidget(prog);
     centralLayout->addWidget(m_tabs);
@@ -283,6 +405,33 @@ void MainWindow::setupUi()
     connect(fileAuto,       &QPushButton::clicked, this, &MainWindow::autoSelectRedundant);
     connect(folderCheckAll,   &QPushButton::clicked, this, &MainWindow::checkAllFolders);
     connect(folderUncheckAll, &QPushButton::clicked, this, &MainWindow::uncheckAllFolders);
+
+    // Header / toolbar extras.
+    connect(m_themeBtn,  &QPushButton::clicked, this, &MainWindow::toggleTheme);
+    connect(m_exportBtn, &QPushButton::clicked, this, &MainWindow::exportResults);
+
+    // Changing the keeper strategy re-picks keepers and re-applies defaults.
+    connect(m_strategyCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                const auto strategy = static_cast<KeepStrategy>(m_strategyCombo->currentData().toInt());
+                m_fileModel->setKeepStrategy(strategy);
+                updateDeleteButton();
+            });
+
+    // Double-click opens the location — safe: file rows open their containing
+    // folder, folder rows open the folder itself (never launches a binary).
+    connect(m_fileView, &QTableView::doubleClicked, this, [this](const QModelIndex &idx) {
+        const int row = idx.row();
+        if (row < 0 || row >= m_fileModel->rowCount())
+            return;
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_fileModel->recordAt(row).path).absolutePath()));
+    });
+    connect(m_folderView, &QTableView::doubleClicked, this, [this](const QModelIndex &idx) {
+        const int row = idx.row();
+        if (row < 0 || row >= m_folderModel->rowCount())
+            return;
+        QDesktopServices::openUrl(QUrl::fromLocalFile(m_folderModel->recordAt(row).path));
+    });
 
     // --- initial state ------------------------------------------------------
     m_cancelBtn->setEnabled(false);
@@ -342,8 +491,19 @@ void MainWindow::onHashProgress(std::uint64_t done, std::uint64_t total)
 
 void MainWindow::onScanCompleted(const ScanResult &result)
 {
+    m_lastResult = result; // kept so reports can be exported later
+    m_hasResult  = true;
+
     m_fileModel->setGroups(result.fileGroups);
     m_folderModel->setGroups(result.folderGroups);
+
+    // Hero badge: how much space this scan says we can reclaim.
+    if (result.stats.wastedBytes > 0) {
+        m_reclaimLabel->setText(tr("♻ Reclaimable %1").arg(formatSize(result.stats.wastedBytes)));
+        m_reclaimLabel->setVisible(true);
+    } else {
+        m_reclaimLabel->setVisible(false);
+    }
 
     QString stats;
     stats += tr("Files scanned: %1 (%2)   •   Folders: %3")
@@ -495,6 +655,54 @@ void MainWindow::updateDeleteButton()
     const bool hasChecked = !m_fileModel->checkedPaths().isEmpty()
                          || !m_folderModel->checkedPaths().isEmpty();
     m_deleteBtn->setEnabled(!m_scanning && hasChecked);
+}
+
+void MainWindow::applyTheme()
+{
+    setStyleSheet(themeStyleSheet(m_theme));
+    applyWindowPalette(this, m_theme);
+    applyViewPalette(m_fileView, m_theme);
+    applyViewPalette(m_folderView, m_theme);
+
+    if (m_themeBtn)
+        m_themeBtn->setText(m_theme == Theme::Dark ? tr("🌙 Dark") : tr("☀ Light"));
+}
+
+void MainWindow::toggleTheme()
+{
+    m_theme = (m_theme == Theme::Dark) ? Theme::Light : Theme::Dark;
+    applyTheme();
+}
+
+void MainWindow::exportResults()
+{
+    if (!m_hasResult) {
+        QMessageBox::information(this, tr("Export report"), tr("Run a scan first."));
+        return;
+    }
+
+    const QString fileName = QFileDialog::getSaveFileName(
+        this, tr("Export duplicate report"),
+        QDir::homePath() + QDir::separator() + Exporter::suggestedFileName(ReportFormat::Csv),
+        tr("CSV files (*.csv);;HTML report (*.html);;Text report (*.txt)"));
+    if (fileName.isEmpty())
+        return;
+
+    // Detect the format from the chosen file extension.
+    ReportFormat format = ReportFormat::Csv;
+    const QString suffix = QFileInfo(fileName).suffix().toLower();
+    if (suffix == QLatin1String("html") || suffix == QLatin1String("htm"))
+        format = ReportFormat::Html;
+    else if (suffix == QLatin1String("txt"))
+        format = ReportFormat::Txt;
+
+    const ExportResult res = Exporter::writeReport(m_lastResult, format, fileName);
+    if (res.ok) {
+        QMessageBox::information(this, tr("Export complete"),
+            tr("Report written to:\n%1\n\n%2 row(s) exported.").arg(fileName).arg(res.rowsWritten));
+    } else {
+        QMessageBox::warning(this, tr("Export failed"), res.message);
+    }
 }
 
 } // namespace dupfind

@@ -25,8 +25,19 @@ so "same size + same hash" really means "same content."
 - **Folder-level candidates** — a second tab lists folders whose subtree sizes match, so you
   can spot directory trees that are likely duplicates of one another.
 - **Interactive `QTableView` results** with per-row checkboxes. Redundant copies are
-  pre-selected; the *keeper* (the oldest copy) is left unchecked. **Check all / Uncheck all /
-  Auto-select** buttons make bulk choices easy.
+  pre-selected; the *keeper* is left unchecked. **Check all / Uncheck all /
+  Auto-select** buttons make bulk choices easy. **Double-click any row** to open its
+  location in your file manager (file rows open their containing folder — DupFind never
+  launches a file directly).
+- **Keeper strategy** — choose which copy of each group counts as the keeper:
+  **Oldest** (default), **Newest**, or **Shortest path**. Changing it re-picks keepers
+  and re-applies the default selection instantly.
+- **Modern dark/light UI** — a one-click theme switch in the header; dark is the default.
+  Rounded corners, accent colours, pill buttons, focus rings and a live
+  "♻ Reclaimable …" badge follow current desktop-app trends (Fluent / Material style),
+  with proper hover and pressed states.
+- **Report export** — *Export report…* writes the full scan results as **CSV**, a styled
+  **HTML** page, or plain **TXT** — handy for records, sharing or further analysis.
 - **Safe deletion**
   - **Trash** (default, recommended): Windows Recycle Bin or the freedesktop Trash —
     reversible.
@@ -97,8 +108,10 @@ make -j"$(nproc)"           # Linux
    still reports partial statistics.
 5. **Review results** — the **Files** tab lists duplicate groups (size, modified date, role,
    path); the **Folders** tab lists same-size folder candidates. Use the checkbox buttons to
-   choose.
-6. **Delete** — pick **Trash** (recommended) or **Permanent**, then **Delete**. A
+   choose, or pick a **Keep** strategy (Oldest / Newest / Shortest path) to decide which copy
+   survives automatically. Double-click a row to open its folder.
+6. **Export (optional)** — *Export report…* saves the results as CSV, HTML or TXT.
+7. **Delete** — pick **Trash** (recommended) or **Permanent**, then **Delete**. A
    confirmation dialog lists exactly what will be removed and how many bytes it will free.
 
 ---
@@ -115,9 +128,10 @@ make -j"$(nproc)"           # Linux
    fully hashes every file instead.
 5. **Folder pass** — aggregate subtree sizes bottom-up and group folders by total size
    (candidate level; contents are not compared).
-6. **Keeper selection** — within each duplicate group the **oldest** copy (by mtime,
-   tie-broken by shortest path, then lexicographically) is the keeper and is left unchecked;
-   the rest are pre-selected for deletion.
+6. **Keeper selection** — within each duplicate group one copy is the *keeper* (left
+   unchecked); the rest are pre-selected for deletion. The strategy is configurable:
+   **Oldest** (by mtime, default), **Newest**, or **Shortest path** — ties always break by
+   shortest path, then lexicographically, so results are deterministic.
 
 ---
 

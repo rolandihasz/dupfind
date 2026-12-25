@@ -45,29 +45,93 @@ void FileDupModel::setGroups(const QVector<DuplicateGroup> &groups)
     m_checks.clear();
     m_keep.clear();
 
+    // Remember where each group starts so keeper selection can walk groups.
+    m_groupStarts.clear();
+
     for (const DuplicateGroup &g : groups) {
-        // The keeper = oldest mtime; ties broken by shortest path, then
-        // lexicographic order.  Deterministic and easy to explain to the user.
-        int keeper = 0;
-        for (int i = 1; i < g.files.size(); ++i) {
-            const FileRecord &f   = g.files.at(static_cast<std::size_t>(i));
-            const FileRecord &cur = g.files.at(static_cast<std::size_t>(keeper));
-            if (f.mtime < cur.mtime ||
-                (f.mtime == cur.mtime &&
-                 (f.path.size() < cur.path.size() ||
-                  (f.path.size() == cur.path.size() && f.path < cur.path))))
+        m_groupStarts.append(m_rows.size());
+        for (int i = 0; i < g.files.size(); ++i)
+            m_rows.append(g.files.at(static_cast<std::size_t>(i)));
+    }
+
+    // Default selection: keepers unchecked, redundant copies pre-checked.
+    applyKeepSelection();
+    endResetModel();
+}
+
+// True if row `a` should be kept in preference to row `b` under the current
+// strategy.  Ties are broken by shortest path, then lexicographic order —
+// deterministic and easy to explain to the user.
+bool FileDupModel::preferRow(int a, int b) const
+{
+    const FileRecord &ra = m_rows.at(static_cast<std::size_t>(a));
+    const FileRecord &rb = m_rows.at(static_cast<std::size_t>(b));
+
+    switch (m_strategy) {
+    case KeepStrategy::Oldest:
+        if (ra.mtime != rb.mtime)
+            return ra.mtime < rb.mtime;
+        break;
+    case KeepStrategy::Newest:
+        if (ra.mtime != rb.mtime)
+            return ra.mtime > rb.mtime;
+        break;
+    case KeepStrategy::ShortestPath:
+        break; // decided by path alone
+    }
+
+    // Tie-breakers: shorter path first, then lexicographic.
+    if (ra.path.size() != rb.path.size())
+        return ra.path.size() < rb.path.size();
+    return ra.path < rb.path;
+}
+
+void FileDupModel::setKeepStrategy(KeepStrategy strategy)
+{
+    if (strategy == m_strategy || m_rows.isEmpty())
+        return;
+    m_strategy = strategy;
+
+    // Re-evaluate every group's keeper and re-apply the default selection.
+    // A full model reset is the simplest correct repaint; hand-picked checkbox
+    // states are intentionally dropped when the strategy changes.
+    beginResetModel();
+    applyKeepSelection();
+    endResetModel();
+}
+
+// Pick the keeper of every duplicate group according to the current strategy
+// and apply the default check state: keepers stay unchecked, redundant copies
+// are pre-checked for deletion.  Emits no signals — setGroups() and
+// setKeepStrategy() both run inside a model reset.
+void FileDupModel::applyKeepSelection()
+{
+    const int n = static_cast<int>(m_rows.size());
+    m_keep.assign(static_cast<std::size_t>(n), false);
+    m_checks.assign(static_cast<std::size_t>(n), Qt::Unchecked);
+
+    const int groupCount = static_cast<int>(m_groupStarts.size());
+    for (int g = 0; g < groupCount; ++g) {
+        const int start = m_groupStarts.at(static_cast<std::size_t>(g));
+        const int end   = (g + 1 < groupCount)
+                            ? m_groupStarts.at(static_cast<std::size_t>(g + 1))
+                            : n;
+        if (end <= start)
+            continue;
+
+        int keeper = start;
+        for (int i = start + 1; i < end; ++i) {
+            if (preferRow(i, keeper))
                 keeper = i;
         }
-
-        for (int i = 0; i < g.files.size(); ++i) {
-            m_rows.append(g.files.at(static_cast<std::size_t>(i)));
-            const bool isKeeper = (i == keeper);
-            m_keep.append(isKeeper);
-            // Default: redundant copies pre-checked for deletion, keeper not.
-            m_checks.append(isKeeper ? Qt::Unchecked : Qt::Checked);
-        }
+        m_keep[static_cast<std::size_t>(keeper)] = true;
     }
-    endResetModel();
+
+    // Default: redundant copies pre-checked for deletion, the keeper not.
+    for (int r = 0; r < n; ++r) {
+        if (!m_keep.at(static_cast<std::size_t>(r)))
+            m_checks[static_cast<std::size_t>(r)] = Qt::Checked;
+    }
 }
 
 void FileDupModel::clear()
@@ -76,6 +140,7 @@ void FileDupModel::clear()
     m_rows.clear();
     m_checks.clear();
     m_keep.clear();
+    m_groupStarts.clear();
     endResetModel();
 }
 

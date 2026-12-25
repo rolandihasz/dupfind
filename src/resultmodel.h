@@ -8,6 +8,15 @@
 
 namespace dupfind {
 
+// Which copy of a duplicate group is treated as the "keeper" (never
+// auto-checked for deletion).  The remaining copies are pre-selected as
+// redundant.  Users can always override any checkbox by hand.
+enum class KeepStrategy {
+    Oldest,       // keep the oldest modified file (default)
+    Newest,       // keep the newest modified file
+    ShortestPath  // keep the file with the shortest path
+};
+
 // Flat, checkbox-driven table model over duplicate FILE groups.
 //
 // One row per duplicate file; groups stay contiguous and are ordered by size.
@@ -46,6 +55,12 @@ public:
     void uncheckAll();
     void autoSelectRedundant(); // check every copy except the keeper
 
+    // Which copy of each group counts as the keeper (never auto-checked).
+    // Changing it re-evaluates every group and re-applies the default
+    // selection: keepers unchecked, redundant copies checked.
+    void setKeepStrategy(KeepStrategy strategy);
+    KeepStrategy keepStrategy() const { return m_strategy; }
+
     QStringList checkedPaths() const;
     std::uint64_t checkedBytes() const;
 
@@ -67,9 +82,14 @@ protected:
     int columnCount(const QModelIndex &parent = QModelIndex()) const override;
 
 private:
+    void applyKeepSelection();          // pick keepers per strategy, apply default checks
+    bool preferRow(int a, int b) const; // true if row `a` should be kept over row `b`
+
     QVector<FileRecord>     m_rows;
     QVector<Qt::CheckState> m_checks;
-    QVector<bool>           m_keep; // the copy we protect from auto-delete
+    QVector<bool>           m_keep;        // the copy we protect from auto-delete
+    QVector<int>            m_groupStarts; // first row of each duplicate group
+    KeepStrategy            m_strategy = KeepStrategy::Oldest;
 };
 
 // Flat, checkbox-driven table model over same-size FOLDER candidates.
@@ -108,6 +128,7 @@ public:
     std::uint64_t checkedBytes() const;
 
     int rowCount() const { return static_cast<int>(m_rows.size()); }
+    const FolderRecord &recordAt(int row) const { return m_rows.at(static_cast<std::size_t>(row)); }
 
     QVariant data(const QModelIndex &index, int role) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;

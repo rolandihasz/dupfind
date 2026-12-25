@@ -29,6 +29,8 @@ SOURCES += \
     $$PWD/src/resultmodel.cpp \
     $$PWD/src/deleter.cpp \
     $$PWD/src/optionsdialog.cpp \
+    $$PWD/src/theme.cpp \
+    $$PWD/src/exporter.cpp \
     $$PWD/src/mainwindow.cpp \
     $$BLAKE3_DIR/blake3.c \
     $$BLAKE3_DIR/blake3_dispatch.c \
@@ -41,6 +43,8 @@ HEADERS += \
     $$PWD/src/resultmodel.h \
     $$PWD/src/deleter.h \
     $$PWD/src/optionsdialog.h \
+    $$PWD/src/theme.h \
+    $$PWD/src/exporter.h \
     $$PWD/src/mainwindow.h \
     $$BLAKE3_DIR/blake3.h \
     $$BLAKE3_DIR/blake3_impl.h
