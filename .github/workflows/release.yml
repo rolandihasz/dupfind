@@ -257,6 +257,7 @@ jobs:
           ACTIONS_DEFAULT_TOKEN: ${{ github.token }}
           REPO_RELEASE_PAT: ${{ secrets.GH_RELEASE_PAT }}
           REF_NAME_EXPR: ${{ github.ref_name }}
+          REPO_CONTEXT_EXPR: ${{ github.repository }}
         run: |
           # Pick whichever usable credential exists; never print values.
           TOK="${REPO_RELEASE_PAT:-}" ; SRC="GH_RELEASE_PAT secret"
@@ -284,6 +285,7 @@ jobs:
 
           rc=0
           gh release create "$REL_TAG" "${assets[@]}" \
+            --repo "$REPO_CONTEXT_EXPR" \
             --title "DupFind $REL_TAG" \
             --notes-file release-notes.md 2> gh.err || rc=$?
           if [ "$rc" -ne 0 ]; then
