@@ -18,7 +18,9 @@ QString isoTime(std::int64_t secs)
 // CSV: wrap in quotes and double any embedded quote.
 QString csvField(const QString &s)
 {
-    return QLatin1Char('"') + s.replace(QLatin1Char('"'), QLatin1String("\"\"")) + QLatin1Char('"');
+    QString out = s;
+    out.replace(QLatin1Char('"'), QLatin1String("\"\""));
+    return QStringLiteral("\"%1\"").arg(out);
 }
 
 // HTML-escape the four characters that matter in text content / attributes.

@@ -5,7 +5,9 @@
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QHBoxLayout>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -244,9 +246,12 @@ void OptionsDialog::addVolume()
 
 void OptionsDialog::removeSelectedRoots()
 {
-    const QList<int> rows = m_rootTable->selectedRows();
+    QItemSelectionModel *sel = m_rootTable->selectionModel();
+    if (!sel)
+        return;
+    const QModelIndexList rows = sel->selectedRows();
     for (int i = rows.size() - 1; i >= 0; --i)
-        m_rootTable->removeRow(rows.at(i));
+        m_rootTable->removeRow(rows.at(i).row());
 }
 
 void OptionsDialog::setOptions(const ScanOptions &opts)

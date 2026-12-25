@@ -81,7 +81,7 @@ bool removeEither(const QString &path, QString *err)
 // Recursively copy a tree (used when a rename would cross devices).
 bool copyTree(const QString &src, const QString &dst, QString *err)
 {
-    if (!QDir::mkpath(dst)) {
+    if (!QDir().mkpath(dst)) {
         if (err)
             *err = QStringLiteral("cannot create %1").arg(dst);
         return false;
@@ -236,7 +236,7 @@ bool trashMove(const QString &src, QString *err)
 
     const QString filesDirPath = base + QLatin1String("/files");
     const QString infoDirPath  = base + QLatin1String("/info");
-    if (!QDir::mkpath(filesDirPath) || !QDir::mkpath(infoDirPath)) {
+    if (!QDir().mkpath(filesDirPath) || !QDir().mkpath(infoDirPath)) {
         if (err)
             *err = QStringLiteral("cannot create trash directories");
         return false;
@@ -369,8 +369,8 @@ DeleteResult Deleter::removePaths(const QStringList &paths, DeleteMode mode)
 #else
         const QString base = trashBaseDir();
         const bool trashReady = !base.isEmpty()
-                && QDir::mkpath(base + QLatin1String("/files"))
-                && QDir::mkpath(base + QLatin1String("/info"));
+                && QDir().mkpath(base + QLatin1String("/files"))
+                && QDir().mkpath(base + QLatin1String("/info"));
         for (const QString &p : std::as_const(present)) {
             QString err;
             bool ok = false;

@@ -5,6 +5,9 @@ name: Release
 #   GitHub Release named after the tag.
 # - "Run workflow" (Actions tab) on any branch -> builds run, artifacts are
 #   downloadable from the run page (no release is created).
+#
+# When a build step fails, its log tail is surfaced as a workflow annotation
+# (::error), which can be read straight from the run's job log.
 
 on:
   push:
@@ -15,11 +18,6 @@ env:
   # Qt used for the Windows build. Keep in sync with what is still hosted on
   # https://download.qt.io/official_releases/qt/ — old EOL versions get removed.
   QT_VERSION: "6.12.1"
-
-# Build jobs need contents:write so they can push full build logs to the
-# ci-diagnostics branch when a step fails (readable without any auth).
-permissions:
-  contents: write
 
 jobs:
   # ------------------------------------------------------------- Windows --
@@ -32,15 +30,6 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }} (aqtinstall)
         shell: pwsh
         run: |
-          function Push-CiLogs {
-            $d = Join-Path $env:RUNNER_TEMP 'ci-diagnostics'
-            New-Item -ItemType Directory -Force -Path $d | Out-Null
-            Copy-Item *.log $d -ErrorAction SilentlyContinue
-            git -C $d init -q -b ci-diagnostics 2>$null
-            git -C $d add -A
-            git -C $d -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $env:GITHUB_RUN_NUMBER ($env:GITHUB_SHA)" 2>$null
-            git -C $d push -q --force "https://x-access-token:$($env:GITHUB_TOKEN)@github.com/$($env:GITHUB_REPOSITORY)" ci-diagnostics 2>$null
-          }
           python --version
           python -m pip install --upgrade pip
           # Qt >= 6.11 changed the online-repo folder layout (and renamed the
@@ -48,7 +37,6 @@ jobs:
           # old layout and fails with "Failed to locate XML data". PR #1000
           # fixes it but is not in any release yet, so install from that ref.
           python -m pip install --force-reinstall --no-cache-dir "git+https://github.com/miurahr/aqtinstall.git@refs/pull/1000/head"
-          python -m aqt --version
           # No -m flag: the base Qt module is installed by default. Try the
           # classic arch spelling, then the renamed one used since Qt 6.12.
           $installed = $false
@@ -61,7 +49,6 @@ jobs:
             foreach ($f in Get-ChildItem -Filter 'aqt-*.log') {
               Write-Output "::error title=aqtinstall failed [$($f.Name)], last 40 lines::$((Get-Content $f.FullName -Tail 40) -join '|')"
             }
-            Push-CiLogs
             throw "aqtinstall failed for all arch variants"
           }
           # Record where qmake ended up so later steps don't guess paths.
@@ -79,27 +66,18 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_BIN;$env:PATH"
-          function Push-CiLogs {
-            $d = Join-Path $env:RUNNER_TEMP 'ci-diagnostics'
-            New-Item -ItemType Directory -Force -Path $d | Out-Null
-            Copy-Item *.log $d -ErrorAction SilentlyContinue
-            git -C $d init -q -b ci-diagnostics 2>$null
-            git -C $d add -A
-            git -C $d -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $env:GITHUB_RUN_NUMBER ($env:GITHUB_SHA)" 2>$null
-            git -C $d push -q --force "https://x-access-token:$($env:GITHUB_TOKEN)@github.com/$($env:GITHUB_REPOSITORY)" ci-diagnostics 2>$null
-          }
           qmake dupfind.pro "CONFIG+=release" 2>&1 | Tee-Object -FilePath qmake.log
           if ($LASTEXITCODE -ne 0) {
             Write-Output "::error title=qmake failed (exit $LASTEXITCODE), last 40 lines::$((Get-Content qmake.log -Tail 40) -join '|')"
-            Push-CiLogs
             throw "qmake failed ($LASTEXITCODE)"
           }
-          nmake 2>&1 | Tee-Object -FilePath nmake.log
+          # /K keeps nmake going after object failures so every compile error
+          # in the run is reported at once, not just the first file's.
+          nmake /K 2>&1 | Tee-Object -FilePath nmake.log
           if ($LASTEXITCODE -ne 0) {
             $err = Get-Content nmake.log | Select-String -Pattern 'error|fatal|undefined' |
-              Select-Object -First 30 | ForEach-Object { $_.Line }
+              Select-Object -First 80 | ForEach-Object { $_.Line }
             Write-Output "::error title=nmake failed (exit $LASTEXITCODE), error lines::$($err -join '|')"
-            Push-CiLogs
             throw "nmake failed ($LASTEXITCODE)"
           }
 
@@ -145,20 +123,9 @@ jobs:
                    /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
             if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then QMAKE="$c"; break; fi
           done
-          # On failure, surface logs as annotations and push the full logs to
-          # the ci-diagnostics branch (readable without auth via raw URL).
-          push_ci_logs() {
-            d="$RUNNER_TEMP/ci-diagnostics"; mkdir -p "$d"
-            cp *.log "$d"/ 2>/dev/null || true
-            git -C "$d" init -q -b ci-diagnostics 2>/dev/null
-            git -C "$d" add -A
-            git -C "$d" -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $GITHUB_RUN_NUMBER ($GITHUB_SHA)" 2>/dev/null
-            git -C "$d" push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}" ci-diagnostics >/dev/null 2>&1 || true
-          }
           if [ -z "$QMAKE" ]; then
             FOUND="$(find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 20)"
             echo "::error title=no qmake found after installing Qt6 dev packages::filesystem search: ${FOUND:-none}"
-            push_ci_logs
             exit 1
           fi
           echo "Using QMAKE=$QMAKE"
@@ -167,14 +134,14 @@ jobs:
           QRC=$?
           if [ $QRC -ne 0 ]; then
             echo "::error title=qmake failed (exit $QRC), last 40 lines::$(tail -n 40 qmake.log | tr '\n' '|')"
-            push_ci_logs
             exit $QRC
           fi
-          make -j"$(nproc)" > make.log 2>&1
+          # -k keeps make going after object failures so every compile error
+          # is reported at once, not just the first file's.
+          make -k -j"$(nproc)" > make.log 2>&1
           MRC=$?
           if [ $MRC -ne 0 ]; then
-            echo "::error title=make failed (exit $MRC), error lines::$(grep -inE 'error|fatal|undefined' make.log | head -n 30 | tr '\n' '|')"
-            push_ci_logs
+            echo "::error title=make failed (exit $MRC), error lines::$(grep -inE 'error|fatal|undefined' make.log | head -n 60 | tr '\n' '|')"
             exit $MRC
           fi
           set -e
@@ -224,20 +191,9 @@ jobs:
                    /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
             if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then QMAKE="$c"; break; fi
           done
-          # On failure, surface logs as annotations and push the full logs to
-          # the ci-diagnostics branch (readable without auth via raw URL).
-          push_ci_logs() {
-            d="$RUNNER_TEMP/ci-diagnostics"; mkdir -p "$d"
-            cp *.log "$d"/ 2>/dev/null || true
-            git -C "$d" init -q -b ci-diagnostics 2>/dev/null
-            git -C "$d" add -A
-            git -C "$d" -c user.name=dupfind-ci -c user.email=ci@dupfind.local commit -qm "CI diagnostics: run $GITHUB_RUN_NUMBER ($GITHUB_SHA)" 2>/dev/null
-            git -C "$d" push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}" ci-diagnostics >/dev/null 2>&1 || true
-          }
           if [ -z "$QMAKE" ]; then
             FOUND="$(find /usr /opt -name 'qmake*' -type f 2>/dev/null | head -n 20)"
             echo "::error title=no qmake found after installing Qt6 dev packages::filesystem search: ${FOUND:-none}"
-            push_ci_logs
             exit 1
           fi
           echo "Using QMAKE=$QMAKE"
@@ -246,14 +202,14 @@ jobs:
           QRC=$?
           if [ $QRC -ne 0 ]; then
             echo "::error title=qmake failed (exit $QRC), last 40 lines::$(tail -n 40 qmake.log | tr '\n' '|')"
-            push_ci_logs
             exit $QRC
           fi
-          make -j"$(nproc)" > make.log 2>&1
+          # -k keeps make going after object failures so every compile error
+          # is reported at once, not just the first file's.
+          make -k -j"$(nproc)" > make.log 2>&1
           MRC=$?
           if [ $MRC -ne 0 ]; then
-            echo "::error title=make failed (exit $MRC), error lines::$(grep -inE 'error|fatal|undefined' make.log | head -n 30 | tr '\n' '|')"
-            push_ci_logs
+            echo "::error title=make failed (exit $MRC), error lines::$(grep -inE 'error|fatal|undefined' make.log | head -n 60 | tr '\n' '|')"
             exit $MRC
           fi
           set -e

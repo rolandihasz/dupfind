@@ -188,8 +188,9 @@ public:
             QString dir;
             {
                 QMutexLocker lock(&m_state->mutex);
-                if (!m_state->queue.isEmpty()) {
-                    dir = m_state->queue.takeFirst();
+                if (!m_state->queue.empty()) {
+                    dir = m_state->queue.front();
+                    m_state->queue.pop_front();
                     m_state->processing.fetch_add(1, std::memory_order_relaxed);
                 }
             }
@@ -590,7 +591,7 @@ void ScanWorker::startScan()
     while (!m_cancel.load(std::memory_order_relaxed)) {
         {
             QMutexLocker lock(&st.mutex);
-            if (st.queue.isEmpty() && st.processing.load(std::memory_order_relaxed) == 0) {
+            if (st.queue.empty() && st.processing.load(std::memory_order_relaxed) == 0) {
                 st.done.store(true, std::memory_order_relaxed);
                 break;
             }
